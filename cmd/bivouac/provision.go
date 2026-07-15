@@ -63,6 +63,10 @@ func provisionTools(ctx context.Context, app *appContext, inst state.Instance, a
 	}
 	defer sess.Close()
 
+	if err := sendSessionBootstrap(ctx, sess, app.cfg.SessionEnv, app.cfg.AttachShell); err != nil {
+		return err
+	}
+
 	if hasAqua {
 		if err := installAqua(ctx, sess, aquaPath); err != nil {
 			return err

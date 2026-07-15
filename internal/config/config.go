@@ -24,6 +24,27 @@ type Config struct {
 	BuildRoleArn     string `json:"build_role_arn"`
 	ExecutionRoleArn string `json:"execution_role_arn"`
 	BaseImageArn     string `json:"base_image_arn"`
+
+	// SessionEnv is injected as `export KEY="VALUE"` at the start of every
+	// SHELL_INGRESS session bivouac opens (both `attach` and the aqua/mise
+	// provisioning session in `run`), since that shell does not appear to
+	// inherit the MicroVM image's own Docker ENV settings. Values may
+	// reference other shell variables (e.g. "$HOME/.local/bin:$PATH") --
+	// they're expanded by the remote shell, not by bivouac. This has no
+	// bivouac-specific default; if your image relies on aqua/mise or
+	// anything else needing a PATH addition, set it here (see
+	// config.example.jsonnet) rather than expecting bivouac to know about it.
+	SessionEnv map[string]string `json:"session_env"`
+
+	// AttachShell, if set, is exec'd (e.g. "bash --login") at the end of the
+	// SHELL_INGRESS session bootstrap, after SessionEnv is applied but
+	// exec inherits the exported environment, so this doesn't lose it.
+	// Running it as a login shell means it goes through the shell's own
+	// startup files (/etc/profile, ~/.bash_profile for bash), which is a
+	// second, standard place to configure a session's environment beyond
+	// SessionEnv. Leave unset to skip this and stay in whatever shell
+	// SHELL_INGRESS itself started.
+	AttachShell string `json:"attach_shell"`
 }
 
 // tfstateLocEnvVar names the environment variable pointing at the Terraform

@@ -20,6 +20,7 @@ func newBuildCmd(app *appContext) *cobra.Command {
 		bucket       string
 		buildRoleArn string
 		baseImageArn string
+		envVars      map[string]string
 	)
 
 	cmd := &cobra.Command{
@@ -53,7 +54,7 @@ func newBuildCmd(app *appContext) *cobra.Command {
 				return fmt.Errorf("no base image configured: set base_image_arn in the config file or pass --base-image-arn (see `aws lambda-microvms list-managed-microvm-images`)")
 			}
 
-			return runBuild(cmd.Context(), app, dir, dockerfile, tag, bucket, buildRoleArn, baseImageArn)
+			return runBuild(cmd.Context(), app, dir, dockerfile, tag, bucket, buildRoleArn, baseImageArn, envVars)
 		},
 	}
 
@@ -62,11 +63,12 @@ func newBuildCmd(app *appContext) *cobra.Command {
 	cmd.Flags().StringVar(&bucket, "bucket", "", "S3 bucket to stage the build artifact in (default: build_bucket from config)")
 	cmd.Flags().StringVar(&buildRoleArn, "build-role-arn", "", "IAM role Lambda assumes during the build (default: build_role_arn from config)")
 	cmd.Flags().StringVar(&baseImageArn, "base-image-arn", "", "Lambda-managed base MicroVM image ARN (default: base_image_arn from config)")
+	cmd.Flags().StringToStringVar(&envVars, "env", nil, "image-level environment variable (Lambda's own EnvironmentVariables field, distinct from Dockerfile ENV), KEY=VALUE, repeatable")
 
 	return cmd
 }
 
-func runBuild(ctx context.Context, app *appContext, dir, dockerfile, tag, bucket, buildRoleArn, baseImageArn string) error {
+func runBuild(ctx context.Context, app *appContext, dir, dockerfile, tag, bucket, buildRoleArn, baseImageArn string, envVars map[string]string) error {
 	relDockerfile, err := buildctx.ValidateRelativeDockerfile(dockerfile)
 	if err != nil {
 		return err
@@ -100,18 +102,22 @@ func runBuild(ctx context.Context, app *appContext, dir, dockerfile, tag, bucket
 	codeArtifactURI := fmt.Sprintf("s3://%s/%s", bucket, key)
 	fmt.Printf("Building MicroVM image %q from %s...\n", tag, codeArtifactURI)
 
-	createOut, err := app.svc.CreateImage(ctx, mvm.BuildImageParams{
-		Name:            tag,
-		CodeArtifactURI: codeArtifactURI,
-		BuildRoleArn:    buildRoleArn,
-		BaseImageArn:    baseImageArn,
+	started, err := app.svc.CreateImage(ctx, mvm.BuildImageParams{
+		Name:                 tag,
+		CodeArtifactURI:      codeArtifactURI,
+		BuildRoleArn:         buildRoleArn,
+		BaseImageArn:         baseImageArn,
+		EnvironmentVariables: envVars,
 	})
 	if err != nil {
 		return err
 	}
+	if started.Updated {
+		fmt.Printf("Image %q already exists; updating it with a new version...\n", tag)
+	}
 
 	var lastState types.MicrovmImageVersionState
-	result, err := app.svc.WaitForVersion(ctx, tag, *createOut.ImageVersion, func(state types.MicrovmImageVersionState) {
+	result, err := app.svc.WaitForVersion(ctx, started.ImageArn, started.ImageVersion, func(state types.MicrovmImageVersionState) {
 		if state != lastState {
 			fmt.Printf("  build state: %s\n", state)
 			lastState = state

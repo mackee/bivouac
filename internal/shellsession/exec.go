@@ -1,6 +1,7 @@
 package shellsession
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -11,11 +12,27 @@ import (
 	"github.com/coder/websocket"
 )
 
+// detachByte is Ctrl-] (ASCII 0x1D), the classic telnet/console escape
+// character. Typed while attached, it ends the local session without
+// affecting the remote MicroVM.
+const detachByte = 0x1D
+
+// ErrDetached is returned by Interactive when the user detaches via
+// detachByte, as opposed to the connection closing or erroring on its own.
+//
+// A client can't rely on the remote shell process exiting ("exit", Ctrl-D)
+// to end the session: AWS's SHELL_INGRESS endpoint doesn't necessarily close
+// the WebSocket connection when the PTY's foreground process exits, so a
+// client that only waits for the connection to close can hang indefinitely.
+// Detaching is the reliable way to end an interactive session client-side.
+var ErrDetached = errors.New("detached")
+
 // Interactive pumps stdin to the remote PTY and remote PTY output to stdout
-// until the connection closes, ctx is canceled, or stdin reaches EOF. Resize
-// events sent on resize are forwarded as PTY resize control frames. It is
-// meant to back an interactive `attach`-style command; callers are
-// responsible for putting the local terminal into raw mode beforehand.
+// until the connection closes, ctx is canceled, stdin reaches EOF, or the
+// user types detachByte. Resize events sent on resize are forwarded as PTY
+// resize control frames. It is meant to back an interactive `attach`-style
+// command; callers are responsible for putting the local terminal into raw
+// mode beforehand.
 func (s *Session) Interactive(ctx context.Context, stdin io.Reader, stdout io.Writer, resize <-chan Size) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -44,7 +61,18 @@ func (s *Session) Interactive(ctx context.Context, stdin io.Reader, stdout io.Wr
 		for {
 			n, err := stdin.Read(buf)
 			if n > 0 {
-				if werr := s.Write(ctx, buf[:n]); werr != nil {
+				chunk := buf[:n]
+				if idx := bytes.IndexByte(chunk, detachByte); idx >= 0 {
+					if idx > 0 {
+						if werr := s.Write(ctx, chunk[:idx]); werr != nil {
+							errCh <- werr
+							return
+						}
+					}
+					errCh <- ErrDetached
+					return
+				}
+				if werr := s.Write(ctx, chunk); werr != nil {
 					errCh <- werr
 					return
 				}
@@ -72,6 +100,9 @@ func (s *Session) Interactive(ctx context.Context, stdin io.Reader, stdout io.Wr
 
 	select {
 	case err := <-errCh:
+		if errors.Is(err, ErrDetached) {
+			return ErrDetached
+		}
 		return normalizeSessionEnd(err)
 	case <-ctx.Done():
 		return ctx.Err()

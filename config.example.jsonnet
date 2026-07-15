@@ -34,4 +34,29 @@
   // Default base image for `bivouac build`. See:
   //   aws lambda-microvms list-managed-microvm-images
   base_image_arn: 'arn:aws:lambda:%s:aws:microvm-image:al2023-1' % self.region,
+
+  // Injected as `export KEY="VALUE"` at the start of every SHELL_INGRESS
+  // session (both `attach` and the aqua/mise provisioning session in
+  // `run`). Confirmed experimentally (not just Dockerfile ENV, but also
+  // Lambda's own image-level EnvironmentVariables field): neither reaches
+  // that shell, so anything your image needs on PATH (or any other env var)
+  // has to be set here instead. Values may reference other shell variables
+  // (e.g. "$HOME/...:$PATH") -- they're expanded by the remote shell, not
+  // by bivouac. Adjust these paths to match whatever your own
+  // images/base/Dockerfile actually installs; bivouac has no built-in
+  // knowledge of aqua/mise or any other specific tool.
+  session_env: {
+    // aqua resolves its shim directory as $AQUA_ROOT_DIR, falling back to
+    // $XDG_DATA_HOME/aquaproj-aqua, falling back to ~/.local/share/aquaproj-aqua
+    // -- mirror that fallback chain here rather than assuming the default.
+    PATH: '${AQUA_ROOT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/aquaproj-aqua}/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH',
+  },
+
+  // Optional. If set, bivouac `exec`s this at the end of the session
+  // bootstrap (after session_env is applied, so it inherits those exports).
+  // Running bash as a login shell additionally sources /etc/profile and
+  // ~/.bash_profile -- a second, standard place to configure the
+  // environment, on top of session_env. Leave unset to skip this and stay
+  // in whatever shell SHELL_INGRESS itself started.
+  attach_shell: 'bash --login',
 }

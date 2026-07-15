@@ -13,6 +13,7 @@ func newRmiCmd(app *appContext) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			image := args[0]
+			fmt.Printf("Deleting image %q (waiting for AWS to finish deleting it, so the name is free for reuse)...\n", image)
 			if err := app.svc.DeleteImage(cmd.Context(), image); err != nil {
 				return err
 			}

@@ -81,8 +81,49 @@ pattern used by [ecspresso](https://github.com/kayac/ecspresso)/[lambroll](https
   build_bucket: std.native('tfstate')('aws_s3_bucket.bivouac_build.bucket'),
   build_role_arn: std.native('tfstate')('aws_iam_role.bivouac_build.arn'),
   base_image_arn: 'arn:aws:lambda:%s:aws:microvm-image:al2023-1' % self.region,
+  session_env: {
+    PATH: '${AQUA_ROOT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/aquaproj-aqua}/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH',
+  },
+  attach_shell: 'bash --login',
 }
 ```
+
+### `session_env` / `attach_shell`: fixing the environment inside SHELL_INGRESS sessions
+
+AWS's `SHELL_INGRESS` shell does not inherit the MicroVM's configured
+environment on its own. This was tested directly, isolating each candidate
+mechanism in turn (with bivouac's own bootstrap injection disabled so the
+test wasn't self-fulfilling): a Dockerfile `ENV` var was invisible when
+attached, and so was a var set via Lambda's own (separate, non-Docker)
+`EnvironmentVariables` field on the MicroVM image. Neither is documented by
+AWS either way. Without `session_env`, anything not on the OS default PATH
+(`/usr/local/bin:/usr/bin`) -- including `aqua`/`mise` and whatever they
+install -- won't be found by name once you're actually attached.
+
+bivouac addresses this in two layers, both configured in the config file
+rather than assumed by bivouac itself (it has no built-in knowledge of
+aqua, mise, or any other specific tool):
+
+- **`session_env`** (an object of env var name to value) is injected as
+  `export KEY="VALUE"` at the very start of every `SHELL_INGRESS` session
+  bivouac opens -- both `attach` and the aqua/mise provisioning session
+  `run` opens internally. Values may reference other shell variables (e.g.
+  `"$HOME/...:$PATH"`); they're expanded by the remote shell, not by
+  bivouac. Before this runs, bivouac also re-exports the container's real
+  environment by reading `/proc/1/environ` (best-effort, requires bash;
+  silently skipped otherwise) -- so anything your Dockerfile's `ENV`
+  actually set on the running container is picked up automatically, and
+  `session_env` only needs to cover what isn't already there.
+- **`attach_shell`**, if set, is `exec`'d at the end of that bootstrap (after
+  `session_env`, so it inherits those exports). Running e.g. `bash --login`
+  additionally sources the shell's own startup files (`/etc/profile`,
+  `~/.bash_profile`) as a second, standard place to configure the session --
+  confirmed this doesn't clobber a PATH already exported before the exec
+  (AL2023's `/etc/profile` only prepends missing directories). Leave unset
+  to skip this and stay in whatever shell `SHELL_INGRESS` itself started.
+
+The example above matches `images/base/Dockerfile`'s own aqua/mise install
+locations.
 
 Build the reference base image once:
 

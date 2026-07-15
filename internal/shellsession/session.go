@@ -34,8 +34,13 @@ type sessionInitMsg struct {
 // GetMicrovm, without a scheme) using an auth token from
 // CreateMicrovmShellAuthToken.
 func Dial(ctx context.Context, endpoint, token string) (*Session, error) {
-	url := "wss://" + endpoint + "/shell"
+	return dial(ctx, "wss://"+endpoint+"/shell", token)
+}
 
+// dial does the actual WebSocket handshake and session_init handshake against
+// url. Split out from Dial so tests can point it at a ws:// test server
+// instead of always forcing wss://.
+func dial(ctx context.Context, url, token string) (*Session, error) {
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-aws-proxy-auth": []string{token}},
 	})

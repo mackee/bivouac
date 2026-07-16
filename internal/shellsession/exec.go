@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"github.com/coder/websocket"
 )
@@ -137,6 +138,9 @@ func (s *Session) RunAndWait(ctx context.Context, cmd string, out io.Writer) (ex
 	if err := s.Write(ctx, []byte(wrapped)); err != nil {
 		return 0, fmt.Errorf("send command: %w", err)
 	}
+	// cmd itself is not logged: callers may embed credentials in command
+	// lines (e.g. cp's WebDAV daemon start).
+	slog.Debug("run-and-wait command sent", "session_id", s.sessionID, "marker", marker, "cmd_len", len(cmd))
 
 	scanner := newMarkerScanner(marker)
 	for {
@@ -155,6 +159,7 @@ func (s *Session) RunAndWait(ctx context.Context, cmd string, out io.Writer) (ex
 			}
 		}
 		if done {
+			slog.Debug("run-and-wait marker detected", "session_id", s.sessionID, "marker", marker, "exit_code", code)
 			return code, nil
 		}
 	}

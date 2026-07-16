@@ -162,6 +162,10 @@ bivouac rm dev
 bivouac rmi my-image
 ```
 
+Every command accepts a global `--debug` flag that prints debug-level logs to
+stderr (AWS API calls, shell-session and WebDAV transfer internals; tokens and
+credentials are never logged).
+
 `bivouac run` looks for `aqua.yaml`/`aqua.yml` and
 `.mise.toml`/`mise.toml`/`.config/mise/config.toml` in the current directory
 by default; use `--aqua`/`--mise` to point elsewhere. If neither is found, no

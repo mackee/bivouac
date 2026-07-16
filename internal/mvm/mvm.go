@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -104,6 +105,7 @@ func (s *Service) CreateImage(ctx context.Context, p BuildImageParams) (*Started
 	codeArtifact := &types.CodeArtifactMemberUri{Value: p.CodeArtifactURI}
 
 	if found {
+		slog.Debug("aws api call", "op", "UpdateMicrovmImage", "name", p.Name, "image_arn", existingArn)
 		out, err := s.clients.UpdateMicrovmImage(ctx, &lambdamicrovms.UpdateMicrovmImageInput{
 			ImageIdentifier:      &existingArn,
 			BaseImageArn:         &p.BaseImageArn,
@@ -119,6 +121,7 @@ func (s *Service) CreateImage(ctx context.Context, p BuildImageParams) (*Started
 		return &StartedBuild{ImageArn: *out.ImageArn, ImageVersion: *out.ImageVersion, Updated: true}, nil
 	}
 
+	slog.Debug("aws api call", "op", "CreateMicrovmImage", "name", p.Name)
 	out, err := s.clients.CreateMicrovmImage(ctx, &lambdamicrovms.CreateMicrovmImageInput{
 		Name:                 &p.Name,
 		BaseImageArn:         &p.BaseImageArn,
@@ -172,6 +175,8 @@ func (s *Service) WaitForVersion(ctx context.Context, imageIdentifier, imageVers
 		if err != nil {
 			return nil, fmt.Errorf("get microvm image version %s/%s: %w", imageIdentifier, imageVersion, err)
 		}
+		slog.Debug("aws api call", "op", "GetMicrovmImageVersion",
+			"image_identifier", imageIdentifier, "image_version", imageVersion, "state", out.State)
 
 		if onTick != nil {
 			onTick(out.State)
@@ -208,6 +213,7 @@ func (s *Service) Run(ctx context.Context, p RunParams) (*lambdamicrovms.RunMicr
 		return nil, err
 	}
 
+	slog.Debug("aws api call", "op", "RunMicrovm", "image_arn", imageArn)
 	out, err := s.clients.RunMicrovm(ctx, &lambdamicrovms.RunMicrovmInput{
 		ImageIdentifier:          &imageArn,
 		IdlePolicy:               p.IdlePolicy,
@@ -233,6 +239,7 @@ func (s *Service) WaitRunning(ctx context.Context, microvmId string, onTick func
 		if err != nil {
 			return nil, fmt.Errorf("get microvm %s: %w", microvmId, err)
 		}
+		slog.Debug("aws api call", "op", "GetMicrovm", "microvm_id", microvmId, "state", out.State)
 
 		if onTick != nil {
 			onTick(out.State)
@@ -257,6 +264,7 @@ func (s *Service) ListMicrovms(ctx context.Context) ([]types.MicrovmItem, error)
 	var items []types.MicrovmItem
 	var nextToken *string
 	for {
+		slog.Debug("aws api call", "op", "ListMicrovms", "paged", nextToken != nil)
 		out, err := s.clients.ListMicrovms(ctx, &lambdamicrovms.ListMicrovmsInput{NextToken: nextToken})
 		if err != nil {
 			return nil, fmt.Errorf("list microvms: %w", err)
@@ -296,6 +304,7 @@ func (s *Service) resolveImageArn(ctx context.Context, nameOrArn string) (string
 
 // GetMicrovm fetches the current state of a single MicroVM.
 func (s *Service) GetMicrovm(ctx context.Context, microvmId string) (*lambdamicrovms.GetMicrovmOutput, error) {
+	slog.Debug("aws api call", "op", "GetMicrovm", "microvm_id", microvmId)
 	out, err := s.clients.GetMicrovm(ctx, &lambdamicrovms.GetMicrovmInput{MicrovmIdentifier: &microvmId})
 	if err != nil {
 		return nil, fmt.Errorf("get microvm %s: %w", microvmId, err)
@@ -308,6 +317,7 @@ func (s *Service) ListImages(ctx context.Context) ([]types.MicrovmImageSummary, 
 	var items []types.MicrovmImageSummary
 	var nextToken *string
 	for {
+		slog.Debug("aws api call", "op", "ListMicrovmImages", "paged", nextToken != nil)
 		out, err := s.clients.ListMicrovmImages(ctx, &lambdamicrovms.ListMicrovmImagesInput{NextToken: nextToken})
 		if err != nil {
 			return nil, fmt.Errorf("list microvm images: %w", err)
@@ -322,6 +332,7 @@ func (s *Service) ListImages(ctx context.Context) ([]types.MicrovmImageSummary, 
 
 // Terminate stops and releases a MicroVM.
 func (s *Service) Terminate(ctx context.Context, microvmId string) error {
+	slog.Debug("aws api call", "op", "TerminateMicrovm", "microvm_id", microvmId)
 	if _, err := s.clients.TerminateMicrovm(ctx, &lambdamicrovms.TerminateMicrovmInput{
 		MicrovmIdentifier: &microvmId,
 	}); err != nil {
@@ -345,6 +356,7 @@ func (s *Service) DeleteImage(ctx context.Context, imageIdentifier string) error
 		return err
 	}
 
+	slog.Debug("aws api call", "op", "DeleteMicrovmImage", "image_arn", imageArn)
 	if _, err := s.clients.DeleteMicrovmImage(ctx, &lambdamicrovms.DeleteMicrovmImageInput{
 		ImageIdentifier: &imageArn,
 	}); err != nil {
@@ -394,6 +406,9 @@ func (s *Service) waitImageDeleted(ctx context.Context, imageArn string) error {
 // CreateShellAuthToken issues a JWE token scoped to the given MicroVM for use
 // with the SHELL_INGRESS WebSocket endpoint.
 func (s *Service) CreateShellAuthToken(ctx context.Context, microvmId string, expirationMinutes int32) (map[string]string, error) {
+	// The returned token map is never logged.
+	slog.Debug("aws api call", "op", "CreateMicrovmShellAuthToken",
+		"microvm_id", microvmId, "expiration_minutes", expirationMinutes)
 	out, err := s.clients.CreateMicrovmShellAuthToken(ctx, &lambdamicrovms.CreateMicrovmShellAuthTokenInput{
 		MicrovmIdentifier:   &microvmId,
 		ExpirationInMinutes: &expirationMinutes,
@@ -413,6 +428,9 @@ func (s *Service) CreateShellAuthToken(ctx context.Context, microvmId string, ex
 // ("X-aws-proxy-auth"); the map is returned unchanged and callers extract
 // the header value themselves.
 func (s *Service) CreateAuthToken(ctx context.Context, microvmId string, port int32, expirationMinutes int32) (map[string]string, error) {
+	// The returned token map is never logged.
+	slog.Debug("aws api call", "op", "CreateMicrovmAuthToken",
+		"microvm_id", microvmId, "port", port, "expiration_minutes", expirationMinutes)
 	out, err := s.clients.CreateMicrovmAuthToken(ctx, &lambdamicrovms.CreateMicrovmAuthTokenInput{
 		MicrovmIdentifier:   &microvmId,
 		ExpirationInMinutes: &expirationMinutes,

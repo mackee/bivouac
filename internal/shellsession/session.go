@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/coder/websocket"
@@ -41,6 +42,8 @@ func Dial(ctx context.Context, endpoint, token string) (*Session, error) {
 // url. Split out from Dial so tests can point it at a ws:// test server
 // instead of always forcing wss://.
 func dial(ctx context.Context, url, token string) (*Session, error) {
+	// The token value itself is never logged.
+	slog.Debug("dialing shell session", "url", url, "token_present", token != "")
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-aws-proxy-auth": []string{token}},
 	})
@@ -68,11 +71,13 @@ func dial(ctx context.Context, url, token string) (*Session, error) {
 		return nil, fmt.Errorf("expected session_init frame, got type %q", init.Type)
 	}
 
+	slog.Debug("shell session established", "session_id", init.SessionID)
 	return &Session{conn: conn, sessionID: init.SessionID}, nil
 }
 
 // Close closes the underlying WebSocket connection.
 func (s *Session) Close() error {
+	slog.Debug("closing shell session", "session_id", s.sessionID)
 	return s.conn.Close(websocket.StatusNormalClosure, "")
 }
 
@@ -90,6 +95,7 @@ type resizeMsg struct {
 
 // Resize sends a PTY resize control frame.
 func (s *Session) Resize(ctx context.Context, sz Size) error {
+	slog.Debug("sending pty resize", "session_id", s.sessionID, "cols", sz.Cols, "rows", sz.Rows)
 	b, err := json.Marshal(resizeMsg{Type: "resize", Cols: sz.Cols, Rows: sz.Rows})
 	if err != nil {
 		return err

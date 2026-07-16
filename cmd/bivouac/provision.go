@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -56,6 +57,10 @@ func provisionTools(ctx context.Context, app *appContext, inst state.Instance, a
 	if !ok {
 		return fmt.Errorf("shell auth token response did not include %q", shellAuthTokenHeader)
 	}
+	slog.Debug("created shell auth token",
+		"microvm_id", inst.MicrovmId,
+		"expiration_minutes", shellTokenExpirationMinutes,
+		"token_present", token != "")
 
 	sess, err := shellsession.Dial(ctx, inst.Endpoint, token)
 	if err != nil {
@@ -93,7 +98,9 @@ func installAqua(ctx context.Context, sess *shellsession.Session, aquaPath strin
 		}
 	}
 
-	code, err := sess.RunAndWait(ctx, fmt.Sprintf(`AQUA_CONFIG=%q aqua install`, remoteAquaConfigPath), os.Stdout)
+	installCmd := fmt.Sprintf(`AQUA_CONFIG=%q aqua install`, remoteAquaConfigPath)
+	code, err := sess.RunAndWait(ctx, installCmd, os.Stdout)
+	slog.Debug("remote command finished", "cmd", installCmd, "exit_code", code, "error", err)
 	if err != nil {
 		return fmt.Errorf("run aqua install: %w", err)
 	}
@@ -110,6 +117,7 @@ func installMise(ctx context.Context, sess *shellsession.Session, misePath strin
 	}
 
 	code, err := sess.RunAndWait(ctx, "mise install", os.Stdout)
+	slog.Debug("remote command finished", "cmd", "mise install", "exit_code", code, "error", err)
 	if err != nil {
 		return fmt.Errorf("run mise install: %w", err)
 	}
@@ -138,6 +146,9 @@ func pushFile(ctx context.Context, sess *shellsession.Session, localPath, remote
 
 	var out bytes.Buffer
 	code, err := sess.RunAndWait(ctx, cmd, &out)
+	// File contents are not logged, only sizes and paths.
+	slog.Debug("pushed file to microvm",
+		"local", localPath, "remote", remotePath, "bytes", len(content), "exit_code", code, "error", err)
 	if err != nil {
 		return err
 	}

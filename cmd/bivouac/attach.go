@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"sort"
@@ -68,6 +69,8 @@ func sendSessionBootstrap(ctx context.Context, sess *shellsession.Session, env m
 	if err := sess.Write(ctx, []byte(buildSessionBootstrapScript(env, attachShell))); err != nil {
 		return fmt.Errorf("bootstrap session environment: %w", err)
 	}
+	// session_env values may hold credentials, so only key count is logged.
+	slog.Debug("session bootstrap sent", "session_env_keys", len(env), "attach_shell", attachShell)
 	return nil
 }
 
@@ -141,6 +144,10 @@ func attachInteractive(ctx context.Context, app *appContext, inst state.Instance
 	if !ok {
 		return fmt.Errorf("shell auth token response did not include %q", shellAuthTokenHeader)
 	}
+	slog.Debug("created shell auth token",
+		"microvm_id", inst.MicrovmId,
+		"expiration_minutes", shellTokenExpirationMinutes,
+		"token_present", token != "")
 
 	sess, err := shellsession.Dial(ctx, inst.Endpoint, token)
 	if err != nil {

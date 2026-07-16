@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,7 @@ import (
 // and the local name->MicrovmId state store.
 type appContext struct {
 	configPath string
+	debug      bool
 
 	cfg     *config.Config
 	clients *awsclient.Clients
@@ -69,11 +71,13 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			setupLogging(app.debug)
 			return app.init(cmd.Context())
 		},
 	}
 
 	root.PersistentFlags().StringVar(&app.configPath, "config", "", "path to config file (default: $XDG_CONFIG_HOME/bivouac/config.jsonnet or ~/.bivouac/config.jsonnet)")
+	root.PersistentFlags().BoolVar(&app.debug, "debug", false, "enable debug-level logging to stderr")
 
 	root.AddCommand(
 		newBuildCmd(app),
@@ -86,4 +90,16 @@ func newRootCmd() *cobra.Command {
 	)
 
 	return root
+}
+
+// setupLogging configures the process-global slog default logger. Normally
+// only warnings and errors surface; --debug lowers the level so the
+// slog.Debug seams throughout cmd/bivouac and the internal packages (mvm,
+// shellsession) become visible on stderr.
+func setupLogging(debug bool) {
+	level := slog.LevelWarn
+	if debug {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 }

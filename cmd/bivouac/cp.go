@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -210,6 +211,11 @@ func runCp(ctx context.Context, app *appContext, req cpRequest) error {
 	if !ok {
 		return fmt.Errorf("auth token response did not include %q", shellAuthTokenHeader)
 	}
+	slog.Debug("created port auth token",
+		"microvm_id", inst.MicrovmId,
+		"port", cpWebdavPort,
+		"expiration_minutes", cpTokenExpirationMinutes,
+		"token_present", proxyToken != "")
 
 	sess, err := dialShellSession(ctx, app, inst)
 	if err != nil {
@@ -239,7 +245,8 @@ func runCp(ctx context.Context, app *appContext, req cpRequest) error {
 		killCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		kill := fmt.Sprintf("kill $(cat %s) 2>/dev/null; rm -f %s", cpWebdavPidPath, cpWebdavPidPath)
-		_, _ = sess.RunAndWait(killCtx, kill, io.Discard)
+		code, err := sess.RunAndWait(killCtx, kill, io.Discard)
+		slog.Debug("webdav daemon kill finished", "exit_code", code, "error", err)
 	}()
 
 	dav := &webdavClient{
@@ -279,6 +286,10 @@ func dialShellSession(ctx context.Context, app *appContext, inst state.Instance)
 	if !ok {
 		return nil, fmt.Errorf("shell auth token response did not include %q", shellAuthTokenHeader)
 	}
+	slog.Debug("created shell auth token",
+		"microvm_id", inst.MicrovmId,
+		"expiration_minutes", shellTokenExpirationMinutes,
+		"token_present", token != "")
 
 	sess, err := shellsession.Dial(ctx, inst.Endpoint, token)
 	if err != nil {
@@ -342,7 +353,10 @@ func startWebdavDaemon(ctx context.Context, sess *shellsession.Session, user, pa
 		"nohup %s serve webdav --addr 0.0.0.0:%d --user %s --pass %s / </dev/null >%s 2>&1 & echo $! > %s",
 		rcloneBinPath, cpWebdavPort, user, pass, cpWebdavLogPath, cpWebdavPidPath,
 	)
+	// Deliberately not logging the start command string: it embeds the
+	// per-transfer WebDAV credentials.
 	code, err := sess.RunAndWait(ctx, start, io.Discard)
+	slog.Debug("webdav daemon start finished", "port", cpWebdavPort, "exit_code", code, "error", err)
 	if err != nil {
 		return fmt.Errorf("start webdav daemon: %w", err)
 	}
@@ -375,6 +389,19 @@ func (c *webdavClient) newRequest(ctx context.Context, method, remotePath string
 	return req, nil
 }
 
+// do executes req, logging method, URL, and response status at debug level.
+// Headers are never logged: they carry the proxy auth token and the WebDAV
+// basic-auth credentials.
+func (c *webdavClient) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.client.Do(req)
+	if err != nil {
+		slog.Debug("webdav request failed", "method", req.Method, "url", req.URL.String(), "error", err)
+		return nil, err
+	}
+	slog.Debug("webdav request", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode)
+	return resp, nil
+}
+
 // waitReady polls the daemon's root through the proxy until any HTTP
 // response other than a gateway error comes back. Connection failures and
 // 502/503/504 mean "daemon or proxy route not up yet"; anything else (200,
@@ -382,12 +409,12 @@ func (c *webdavClient) newRequest(ctx context.Context, method, remotePath string
 func (c *webdavClient) waitReady(ctx context.Context) error {
 	deadline := time.Now().Add(cpReadyTimeout)
 	var lastErr error
-	for {
+	for attempt := 1; ; attempt++ {
 		req, err := c.newRequest(ctx, http.MethodGet, "/", nil)
 		if err != nil {
 			return err
 		}
-		resp, err := c.client.Do(req)
+		resp, err := c.do(req)
 		if err == nil {
 			status := resp.StatusCode
 			resp.Body.Close()
@@ -395,11 +422,13 @@ func (c *webdavClient) waitReady(ctx context.Context) error {
 			case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 				lastErr = fmt.Errorf("proxy returned %s", resp.Status)
 			default:
+				slog.Debug("webdav daemon ready", "attempt", attempt, "status", status)
 				return nil
 			}
 		} else {
 			lastErr = err
 		}
+		slog.Debug("webdav daemon not ready yet", "attempt", attempt, "reason", lastErr)
 
 		if time.Now().After(deadline) {
 			return fmt.Errorf("webdav daemon did not become reachable through the ingress proxy within %s: %w", cpReadyTimeout, lastErr)
@@ -419,7 +448,7 @@ func (c *webdavClient) upload(ctx context.Context, remotePath string, body io.Re
 	}
 	req.ContentLength = size
 
-	resp, err := c.client.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return fmt.Errorf("upload to %s: %w", remotePath, err)
 	}
@@ -437,7 +466,7 @@ func (c *webdavClient) download(ctx context.Context, remotePath, localDst string
 	if err != nil {
 		return 0, err
 	}
-	resp, err := c.client.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return 0, fmt.Errorf("download %s: %w", remotePath, err)
 	}

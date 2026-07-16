@@ -61,10 +61,13 @@ func newRootCmd() *cobra.Command {
 	app := &appContext{}
 
 	root := &cobra.Command{
-		Use:           "bivouac",
-		Short:         "Create and manage temporary environments on AWS Lambda MicroVMs",
+		Use:   "bivouac",
+		Short: "Create and manage temporary environments on AWS Lambda MicroVMs",
+		// Errors returned from RunE are printed exactly once, by main().
+		// Leaving SilenceErrors false would make cobra's Execute print them
+		// a second time.
 		SilenceUsage:  true,
-		SilenceErrors: false,
+		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			return app.init(cmd.Context())
 		},

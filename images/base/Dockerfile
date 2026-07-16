@@ -8,6 +8,12 @@
 # toolset changes; deferring installation to run time means this image only
 # needs to be rebuilt when the OS layer or aqua/mise themselves change.
 #
+# rclone is the one deliberate exception to that rule: it's infrastructure
+# for the `bivouac cp` file-transfer command (started on demand inside the
+# MicroVM as `rclone serve webdav`), not a project-managed tool, so it's
+# baked in directly below and must work without any aqua/mise provisioning
+# having run.
+#
 # No HTTP server is started here: interaction happens entirely over the
 # AWS-managed SHELL_INGRESS connector, so the CMD just keeps the MicroVM's
 # init process alive.
@@ -53,13 +59,33 @@ RUN set -eu; \
 # mise: https://mise.jdx.dev/getting-started.html
 RUN curl -sSfL https://mise.run | sh
 
+# rclone: https://rclone.org/downloads/
+#
+# Unlike aqua/mise, this is not deferred to `bivouac run` -- rclone backs
+# the `bivouac cp` command (launched inside the MicroVM on demand as
+# `rclone serve webdav`), so it must be present in the image itself and
+# must not depend on any aqua.yaml/mise config being pushed or installed
+# first. Installed the same way as aqua above: a direct checksum-verified
+# download of the official release zip, verified against rclone's
+# published SHA256SUMS, rather than the `curl | sh` installer script.
+ARG RCLONE_VERSION=v1.74.4
+RUN set -eu; \
+      mkdir -p /tmp/rclone-dl /opt/rclone; \
+      cd /tmp/rclone-dl; \
+      curl -fsSL -O "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-arm64.zip"; \
+      echo "97685285c9ad6a0cf17d5844115d2a67245af6444db672187074bd9c358de419  rclone-${RCLONE_VERSION}-linux-arm64.zip" | sha256sum -c -; \
+      unzip -q "rclone-${RCLONE_VERSION}-linux-arm64.zip"; \
+      install -m 0755 "rclone-${RCLONE_VERSION}-linux-arm64/rclone" /opt/rclone/rclone; \
+      cd / && rm -rf /tmp/rclone-dl
+
 # Symlinked into /usr/local/bin (already on every shell's default PATH on
 # this image -- confirmed via `echo $PATH` on the base image) rather than
 # relying on this Dockerfile's ENV PATH being honored. The SHELL_INGRESS
 # session appears to spawn its shell independently of the container's own
 # process environment, so an image-level ENV PATH entry is not enough to
-# make aqua/mise available there.
+# make aqua/mise/rclone available there.
 RUN ln -sf /root/.local/share/aquaproj-aqua/bin/aqua /usr/local/bin/aqua \
-    && ln -sf /root/.local/bin/mise /usr/local/bin/mise
+    && ln -sf /root/.local/bin/mise /usr/local/bin/mise \
+    && ln -sf /opt/rclone/rclone /usr/local/bin/rclone
 
 CMD ["sleep", "infinity"]

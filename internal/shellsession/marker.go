@@ -29,39 +29,74 @@ func newMarkerScanner(marker string) *markerScanner {
 // code holds the parsed exit code; visible in that case is everything before
 // the marker accumulated since the last call.
 //
-// The exit code must be followed by at least one more byte (its terminating
-// newline) before it is considered complete, since "4" could still grow into
-// "42" on the next feed call.
+// The exit code must contain at least one digit and be followed by at least
+// one more byte (its terminating newline) before it is considered complete,
+// since "4" could still grow into "42" on the next feed call.
+//
+// A marker occurrence NOT followed by ":<digits>" is treated as spurious and
+// scanned past rather than matched. This is essential, not defensive: the
+// remote PTY echoes the wrapped command itself back to the client, and that
+// echo contains the literal text `<marker>:%d` (the printf format string,
+// with no digits after the colon). Matching it -- as this scanner originally
+// did, by accepting an empty digit run -- made RunAndWait return
+// immediately with a bogus exit code 0 before the command had produced any
+// output, which both scrambled sequential command output attribution and
+// masked real exit codes (observed live against AWS SHELL_INGRESS).
 func (m *markerScanner) feed(data []byte) (visible []byte, code int, done bool) {
 	m.buf = append(m.buf, data...)
 
-	idx := bytes.Index(m.buf, []byte(m.marker))
-	if idx < 0 {
-		holdBack := len(m.marker) - 1
-		if holdBack > len(m.buf) {
-			holdBack = len(m.buf)
+	search := 0
+	for {
+		rel := bytes.Index(m.buf[search:], []byte(m.marker))
+		if rel < 0 {
+			holdBack := len(m.marker) - 1
+			if holdBack > len(m.buf) {
+				holdBack = len(m.buf)
+			}
+			visible = m.buf[:len(m.buf)-holdBack]
+			m.buf = append([]byte(nil), m.buf[len(m.buf)-holdBack:]...)
+			return visible, 0, false
 		}
-		visible = m.buf[:len(m.buf)-holdBack]
-		m.buf = append([]byte(nil), m.buf[len(m.buf)-holdBack:]...)
-		return visible, 0, false
-	}
+		idx := search + rel
+		rest := m.buf[idx+len(m.marker):]
 
-	visible = m.buf[:idx]
-	rest := bytes.TrimPrefix(m.buf[idx+len(m.marker):], []byte(":"))
+		if len(rest) == 0 {
+			// Marker seen but the ":" hasn't arrived yet: hold everything
+			// from the marker on and wait for more data.
+			visible = m.buf[:idx]
+			m.buf = append([]byte(nil), m.buf[idx:]...)
+			return visible, 0, false
+		}
+		if rest[0] != ':' {
+			// Not the real completion marker (e.g. the marker text embedded
+			// in some other output); keep scanning past this occurrence.
+			search = idx + len(m.marker)
+			continue
+		}
 
-	end := 0
-	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-		end++
-	}
-	if end == len(rest) {
-		// Either no digits observed yet, or the digit run isn't known to be
-		// complete: wait for more data before declaring done. Keep the
-		// marker itself (and whatever digits we've seen) buffered so the
-		// next call resumes the search from idx=0 instead of re-matching.
-		m.buf = m.buf[idx:]
-		return visible, 0, false
-	}
+		digits := rest[1:]
+		end := 0
+		for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' {
+			end++
+		}
+		if end == len(digits) {
+			// The digit run (possibly still empty) extends to the end of the
+			// buffer, so it isn't known to be complete: wait for more data.
+			// Keep the marker itself buffered so the next call resumes from
+			// this occurrence.
+			visible = m.buf[:idx]
+			m.buf = append([]byte(nil), m.buf[idx:]...)
+			return visible, 0, false
+		}
+		if end == 0 {
+			// ":" followed by a non-digit -- the echoed "<marker>:%d" case.
+			// Spurious; keep scanning past it.
+			search = idx + len(m.marker)
+			continue
+		}
 
-	code, _ = strconv.Atoi(string(rest[:end]))
-	return visible, code, true
+		visible = m.buf[:idx]
+		code, _ = strconv.Atoi(string(digits[:end]))
+		return visible, code, true
+	}
 }

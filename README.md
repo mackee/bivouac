@@ -9,7 +9,9 @@ themselves; the actual toolset comes from your project's `aqua.yaml`/mise
 config and is installed **after** the MicroVM boots, via `bivouac run`. This
 sidesteps MicroVM image builds being slow (2-3 minutes) and having no Docker
 layer cache -- you rebuild the image rarely (OS/aqua/mise updates only), not
-every time your toolset changes.
+every time your toolset changes. [rclone](https://rclone.org/) is the one
+exception, baked directly into the image as the file-transfer daemon behind
+the `bivouac cp` command.
 
 Interaction with a running MicroVM (both `bivouac attach`'s interactive shell
 and `bivouac run`'s `aqua install`/`mise install` step) goes over AWS's
@@ -18,10 +20,8 @@ in-VM agent is required.
 
 ## Status
 
-`build`, `run`, `attach`, `ls`, `rm`, `rmi` are implemented. `cp` (generic
-file transfer between your machine and a MicroVM) is intentionally **not**
-implemented yet -- its design (S3-mediated vs. an embedded in-VM agent) is
-still being decided.
+`build`, `run`, `attach`, `ls`, `rm`, `rmi`, and `cp` are implemented. `cp`
+is limited to single regular files for now (no directories).
 
 ## Prerequisites
 
@@ -147,6 +147,12 @@ bivouac run --name dev -d bivouac-base
 # Reattach later
 bivouac attach dev
 
+# Copy a single file to/from a MicroVM (scp-style; requires --http-ingress at
+# run time, and remote paths must be absolute)
+bivouac run --name dev --http-ingress bivouac-base
+bivouac cp ./local.tar.gz dev:/root/local.tar.gz
+bivouac cp dev:/var/log/app.log ./app.log
+
 # List running instances / images
 bivouac ls
 bivouac ls --images
@@ -161,6 +167,46 @@ bivouac rmi my-image
 by default; use `--aqua`/`--mise` to point elsewhere. If neither is found, no
 shell session is opened for provisioning at all -- `run` is a plain MicroVM
 boot.
+
+### `bivouac cp`
+
+`cp` copies a **single regular file** between your machine and a running
+MicroVM, scp-style: exactly one of SRC/DST is `INSTANCE:PATH`, and remote
+paths must be absolute. Directories aren't supported yet.
+
+Under the hood, each `cp` opens a short-lived `SHELL_INGRESS` session to
+start `rclone serve webdav` inside the MicroVM (with one-off random
+credentials, serving the filesystem root so absolute paths map directly),
+performs the transfer as a plain HTTPS PUT/GET against the MicroVM's
+endpoint, and kills the daemon when done. This has two requirements:
+
+- The instance must have been started with `bivouac run --http-ingress`, so
+  the AWS-managed `HTTP_INGRESS` connector can route the HTTPS request to the
+  in-VM daemon (note: `ALL_INGRESS` cannot be combined with `SHELL_INGRESS`,
+  which `cp` also needs for its rclone-over-PTY session, so `HTTP_INGRESS` is
+  used instead). `cp` fails fast with a clear error when it knows the
+  connector is missing (instances started by older bivouac versions are
+  attempted anyway). Each transfer authenticates to the ingress proxy with a
+  short-lived port-scoped token (`CreateMicrovmAuthToken`, sent as
+  `X-aws-proxy-auth`) in addition to the WebDAV credentials.
+- `rclone` must exist at `/usr/local/bin/rclone` in the image
+  (`images/base/Dockerfile` installs it).
+
+**Port routing (verified against the live service, 2026-07-16):** the
+in-VM port a request reaches is *not* implied by the URL or by the auth
+token's `AllowedPorts` alone. AWS's ingress proxy always forwards to a
+hardcoded default of port 8080 unless the request carries an
+`X-aws-proxy-port` header naming a different port -- and even then, that
+port must also be listed in the token's `AllowedPorts` or the proxy replies
+`403 Forbidden: Access to port denied`. `cp` therefore sends
+`X-aws-proxy-port: 8384` (rclone's fixed listening port) on every WebDAV
+request, alongside a token scoped to `AllowedPorts: [8384]`. This matches
+AWS's documented behavior ("By default, Lambda routes inbound traffic to
+port 8080 within your MicroVM. To route to a different port, include the
+`X-aws-proxy-port` header in your request." --
+[Connecting to a MicroVM](https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html#microvms-launching-port-routing)),
+and was confirmed end-to-end with a live PUT+GET round trip through the
+proxy.
 
 ## Local state
 
@@ -179,8 +225,10 @@ above:
 
 ```sh
 bivouac build -t bivouac-base images/base
-bivouac run --name smoke-test bivouac-base
+bivouac run --name smoke-test --http-ingress bivouac-base
 # ... poke around in the attached shell, Ctrl-D to exit ...
+bivouac cp /etc/hosts smoke-test:/tmp/hosts
+bivouac cp smoke-test:/tmp/hosts ./hosts.back
 bivouac ls
 bivouac rm smoke-test
 bivouac rmi bivouac-base

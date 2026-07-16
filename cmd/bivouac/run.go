@@ -22,7 +22,7 @@ func newRunCmd(app *appContext) *cobra.Command {
 		idleSuspended   int32
 		maxDuration     int32
 		egressConnector string
-		allIngress      bool
+		httpIngress     bool
 		detach          bool
 	)
 
@@ -48,7 +48,7 @@ func newRunCmd(app *appContext) *cobra.Command {
 				idleSuspended:   idleSuspended,
 				maxDuration:     maxDuration,
 				egressConnector: egressConnector,
-				allIngress:      allIngress,
+				httpIngress:     httpIngress,
 				detach:          detach,
 			})
 		},
@@ -61,7 +61,7 @@ func newRunCmd(app *appContext) *cobra.Command {
 	cmd.Flags().Int32Var(&idleSuspended, "idle-suspended", 1800, "seconds a suspended MicroVM is kept before being auto-terminated")
 	cmd.Flags().Int32Var(&maxDuration, "max-duration", 14400, "maximum seconds the MicroVM may exist before it is force-terminated (max 28800)")
 	cmd.Flags().StringVar(&egressConnector, "egress-connector", "", "network connector ARN for outbound traffic (default: AWS-managed INTERNET_EGRESS)")
-	cmd.Flags().BoolVar(&allIngress, "all-ingress", false, "also enable the AWS-managed ALL_INGRESS connector, in addition to SHELL_INGRESS")
+	cmd.Flags().BoolVar(&httpIngress, "http-ingress", false, "also enable the AWS-managed HTTP_INGRESS connector, in addition to SHELL_INGRESS (required for `bivouac cp`)")
 	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "run in the background instead of attaching an interactive shell")
 
 	return cmd
@@ -76,7 +76,7 @@ type runOpts struct {
 	idleSuspended   int32
 	maxDuration     int32
 	egressConnector string
-	allIngress      bool
+	httpIngress     bool
 	detach          bool
 }
 
@@ -84,8 +84,8 @@ func runRun(ctx context.Context, app *appContext, o runOpts) error {
 	region := app.cfg.Region
 
 	ingress := []string{awsclient.ShellIngressConnectorArn(region)}
-	if o.allIngress {
-		ingress = append(ingress, awsclient.AllIngressConnectorArn(region))
+	if o.httpIngress {
+		ingress = append(ingress, awsclient.HttpIngressConnectorArn(region))
 	}
 
 	egress := o.egressConnector
@@ -129,6 +129,7 @@ func runRun(ctx context.Context, app *appContext, o runOpts) error {
 		ImageVersion:    *runOut.ImageVersion,
 		Region:          region,
 		CreatedAt:       time.Now(),
+		HttpIngress:     boolPtr(o.httpIngress),
 	}
 	if err := app.store.Put(inst); err != nil {
 		return fmt.Errorf("save instance %q to local state: %w", o.name, err)

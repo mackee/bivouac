@@ -32,6 +32,7 @@ type microvmsAPI interface {
 	GetMicrovmImage(ctx context.Context, params *lambdamicrovms.GetMicrovmImageInput, optFns ...func(*lambdamicrovms.Options)) (*lambdamicrovms.GetMicrovmImageOutput, error)
 	DeleteMicrovmImage(ctx context.Context, params *lambdamicrovms.DeleteMicrovmImageInput, optFns ...func(*lambdamicrovms.Options)) (*lambdamicrovms.DeleteMicrovmImageOutput, error)
 	CreateMicrovmShellAuthToken(ctx context.Context, params *lambdamicrovms.CreateMicrovmShellAuthTokenInput, optFns ...func(*lambdamicrovms.Options)) (*lambdamicrovms.CreateMicrovmShellAuthTokenOutput, error)
+	CreateMicrovmAuthToken(ctx context.Context, params *lambdamicrovms.CreateMicrovmAuthTokenInput, optFns ...func(*lambdamicrovms.Options)) (*lambdamicrovms.CreateMicrovmAuthTokenOutput, error)
 }
 
 // Service wraps the AWS SDK clients bivouac needs.
@@ -399,6 +400,28 @@ func (s *Service) CreateShellAuthToken(ctx context.Context, microvmId string, ex
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create shell auth token for %s: %w", microvmId, err)
+	}
+	return out.AuthToken, nil
+}
+
+// CreateAuthToken issues a token scoped to the given MicroVM and a single
+// TCP port, for plain HTTPS requests to the MicroVM endpoint through the
+// AWS-managed ingress proxy (the HTTP_INGRESS or ALL_INGRESS connector, per
+// whichever was attached at `run` time; this token-issuing call itself does
+// not care which one). Like CreateShellAuthToken, the token comes back in a
+// map keyed by the header name it must be sent back under
+// ("X-aws-proxy-auth"); the map is returned unchanged and callers extract
+// the header value themselves.
+func (s *Service) CreateAuthToken(ctx context.Context, microvmId string, port int32, expirationMinutes int32) (map[string]string, error) {
+	out, err := s.clients.CreateMicrovmAuthToken(ctx, &lambdamicrovms.CreateMicrovmAuthTokenInput{
+		MicrovmIdentifier:   &microvmId,
+		ExpirationInMinutes: &expirationMinutes,
+		AllowedPorts: []types.PortSpecification{
+			&types.PortSpecificationMemberPort{Value: port},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create auth token for %s (port %d): %w", microvmId, port, err)
 	}
 	return out.AuthToken, nil
 }

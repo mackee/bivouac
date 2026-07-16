@@ -57,6 +57,10 @@ type fakeMicrovmsAPI struct {
 	createShellAuthTokenErr error
 	createShellAuthTokenIn  *lambdamicrovms.CreateMicrovmShellAuthTokenInput
 
+	createAuthTokenOut *lambdamicrovms.CreateMicrovmAuthTokenOutput
+	createAuthTokenErr error
+	createAuthTokenIn  *lambdamicrovms.CreateMicrovmAuthTokenInput
+
 	createMicrovmImageIn  *lambdamicrovms.CreateMicrovmImageInput
 	createMicrovmImageErr error
 
@@ -172,6 +176,14 @@ func (f *fakeMicrovmsAPI) CreateMicrovmShellAuthToken(ctx context.Context, param
 		return nil, f.createShellAuthTokenErr
 	}
 	return f.createShellAuthTokenOut, nil
+}
+
+func (f *fakeMicrovmsAPI) CreateMicrovmAuthToken(ctx context.Context, params *lambdamicrovms.CreateMicrovmAuthTokenInput, optFns ...func(*lambdamicrovms.Options)) (*lambdamicrovms.CreateMicrovmAuthTokenOutput, error) {
+	f.createAuthTokenIn = params
+	if f.createAuthTokenErr != nil {
+		return nil, f.createAuthTokenErr
+	}
+	return f.createAuthTokenOut, nil
 }
 
 func newTestService(fake *fakeMicrovmsAPI) *Service {
@@ -609,5 +621,43 @@ func TestCreateShellAuthToken(t *testing.T) {
 	}
 	if *fake.createShellAuthTokenIn.ExpirationInMinutes != 60 {
 		t.Errorf("ExpirationInMinutes = %d, want 60", *fake.createShellAuthTokenIn.ExpirationInMinutes)
+	}
+}
+
+func TestCreateAuthToken(t *testing.T) {
+	fake := &fakeMicrovmsAPI{
+		createAuthTokenOut: &lambdamicrovms.CreateMicrovmAuthTokenOutput{
+			AuthToken: map[string]string{"X-aws-proxy-auth": "jwe-port-token"},
+		},
+	}
+	svc := newTestService(fake)
+
+	tokens, err := svc.CreateAuthToken(context.Background(), "mvm-1", 8384, 60)
+	if err != nil {
+		t.Fatalf("CreateAuthToken: %v", err)
+	}
+	if tokens["X-aws-proxy-auth"] != "jwe-port-token" {
+		t.Errorf("tokens = %v, want X-aws-proxy-auth=jwe-port-token", tokens)
+	}
+
+	in := fake.createAuthTokenIn
+	if in == nil {
+		t.Fatalf("expected CreateMicrovmAuthToken to be called")
+	}
+	if *in.MicrovmIdentifier != "mvm-1" {
+		t.Errorf("MicrovmIdentifier = %q, want mvm-1", *in.MicrovmIdentifier)
+	}
+	if *in.ExpirationInMinutes != 60 {
+		t.Errorf("ExpirationInMinutes = %d, want 60", *in.ExpirationInMinutes)
+	}
+	if len(in.AllowedPorts) != 1 {
+		t.Fatalf("AllowedPorts has %d entries, want 1", len(in.AllowedPorts))
+	}
+	port, ok := in.AllowedPorts[0].(*types.PortSpecificationMemberPort)
+	if !ok {
+		t.Fatalf("AllowedPorts[0] is %T, want *types.PortSpecificationMemberPort", in.AllowedPorts[0])
+	}
+	if port.Value != 8384 {
+		t.Errorf("port = %d, want 8384", port.Value)
 	}
 }

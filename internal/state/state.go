@@ -21,6 +21,14 @@ type Instance struct {
 	ImageVersion    string    `json:"imageVersion"`
 	Region          string    `json:"region"`
 	CreatedAt       time.Time `json:"createdAt"`
+
+	// HttpIngress records whether the AWS-managed HTTP_INGRESS network
+	// connector was attached when the MicroVM was started (`bivouac run
+	// --http-ingress`). It is a pointer so state files written before this
+	// field existed unmarshal as nil ("unknown") rather than false --
+	// commands that need HTTP_INGRESS (e.g. `bivouac cp`) fail fast only
+	// when it is definitely false, and attempt the operation when unknown.
+	HttpIngress *bool `json:"httpIngress,omitempty"`
 }
 
 type fileFormat struct {

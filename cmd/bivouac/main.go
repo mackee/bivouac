@@ -16,6 +16,9 @@ import (
 	"github.com/mackee/bivouac/internal/state"
 )
 
+// version is replaced by GoReleaser at build time.
+var version = "dev"
+
 // appContext bundles the shared, lazily-initialized dependencies every
 // subcommand needs: configuration, AWS clients, the MicroVM domain layer,
 // and the local name->MicrovmId state store.
@@ -63,8 +66,9 @@ func newRootCmd() *cobra.Command {
 	app := &appContext{}
 
 	root := &cobra.Command{
-		Use:   "bivouac",
-		Short: "Create and manage temporary environments on AWS Lambda MicroVMs",
+		Use:     "bivouac",
+		Short:   "Create and manage temporary environments on AWS Lambda MicroVMs",
+		Version: version,
 		// Errors returned from RunE are printed exactly once, by main().
 		// Leaving SilenceErrors false would make cobra's Execute print them
 		// a second time.
@@ -76,7 +80,7 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 
-	root.PersistentFlags().StringVar(&app.configPath, "config", "", "path to config file (default: $XDG_CONFIG_HOME/bivouac/config.jsonnet or ~/.bivouac/config.jsonnet)")
+	root.PersistentFlags().StringVar(&app.configPath, "config", "", "path to config file (default: $BIVOUAC_CONFIG_DIR/config.jsonnet or ~/.bivouac/config.jsonnet)")
 	root.PersistentFlags().BoolVar(&app.debug, "debug", false, "enable debug-level logging to stderr")
 
 	root.AddCommand(

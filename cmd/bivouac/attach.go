@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -206,33 +204,4 @@ func currentSize(fd int) (shellsession.Size, bool) {
 		return shellsession.Size{}, false
 	}
 	return shellsession.Size{Cols: cols, Rows: rows}, true
-}
-
-// watchResize sends the terminal's current size on ch whenever the process
-// receives SIGWINCH. It returns a function that stops the watch.
-func watchResize(fd int, ch chan<- shellsession.Size) (stop func()) {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGWINCH)
-
-	done := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-sig:
-				if sz, ok := currentSize(fd); ok {
-					select {
-					case ch <- sz:
-					default:
-					}
-				}
-			case <-done:
-				return
-			}
-		}
-	}()
-
-	return func() {
-		signal.Stop(sig)
-		close(done)
-	}
 }

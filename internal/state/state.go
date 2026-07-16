@@ -41,8 +41,8 @@ type Store struct {
 	data fileFormat
 }
 
-// DefaultPath returns the default state file location, $XDG_CONFIG_HOME/bivouac/state.json
-// falling back to ~/.bivouac/state.json.
+// DefaultPath returns the default state file location,
+// $BIVOUAC_CONFIG_DIR/state.json, falling back to ~/.bivouac/state.json.
 func DefaultPath() (string, error) {
 	if dir := os.Getenv("BIVOUAC_CONFIG_DIR"); dir != "" {
 		return filepath.Join(dir, "state.json"), nil

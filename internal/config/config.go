@@ -53,8 +53,9 @@ type Config struct {
 // or Terraform Cloud/Enterprise "remote" URL.
 const tfstateLocEnvVar = "BIVOUAC_TFSTATE"
 
-// DefaultPath returns the default config file location, $XDG_CONFIG_HOME/bivouac/config.jsonnet
-// falling back to ~/.bivouac/config.jsonnet.
+// DefaultPath returns the default config file location,
+// $BIVOUAC_CONFIG_DIR/config.jsonnet, falling back to
+// ~/.bivouac/config.jsonnet.
 func DefaultPath() (string, error) {
 	if dir := os.Getenv("BIVOUAC_CONFIG_DIR"); dir != "" {
 		return filepath.Join(dir, "config.jsonnet"), nil

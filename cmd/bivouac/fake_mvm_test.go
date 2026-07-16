@@ -21,6 +21,8 @@ type fakeMicrovmsAPI struct {
 	createAuthTokenOut *lambdamicrovms.CreateMicrovmAuthTokenOutput
 	createAuthTokenErr error
 	createAuthTokenIn  *lambdamicrovms.CreateMicrovmAuthTokenInput // captured last input
+
+	terminateMicrovmErr error
 }
 
 func strPtr(s string) *string { return &s }
@@ -66,6 +68,9 @@ func (f *fakeMicrovmsAPI) ListMicrovmImages(ctx context.Context, params *lambdam
 }
 
 func (f *fakeMicrovmsAPI) TerminateMicrovm(ctx context.Context, params *lambdamicrovms.TerminateMicrovmInput, optFns ...func(*lambdamicrovms.Options)) (*lambdamicrovms.TerminateMicrovmOutput, error) {
+	if f.terminateMicrovmErr != nil {
+		return nil, f.terminateMicrovmErr
+	}
 	return &lambdamicrovms.TerminateMicrovmOutput{}, nil
 }
 

@@ -444,6 +444,17 @@ func (s *Service) CreateAuthToken(ctx context.Context, microvmId string, port in
 	return out.AuthToken, nil
 }
 
+// IsNotFound reports whether err indicates that AWS Lambda MicroVms has no
+// record of the requested resource -- e.g. a MicroVM whose TERMINATED record
+// AWS has since purged. It unwraps through any %w-wrapping (GetMicrovm and
+// Terminate both wrap the underlying SDK error that way), so callers in
+// other packages can use it directly on the error returned from this
+// package's exported methods.
+func IsNotFound(err error) bool {
+	var notFound *types.ResourceNotFoundException
+	return errors.As(err, &notFound)
+}
+
 func nilIfEmpty(s string) *string {
 	if s == "" {
 		return nil

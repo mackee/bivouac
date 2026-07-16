@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mackee/bivouac/internal/mvm"
 	"github.com/mackee/bivouac/internal/state"
 )
 
@@ -42,9 +44,18 @@ func lsInstances(ctx context.Context, app *appContext) error {
 	return w.Flush()
 }
 
+// refreshState reports what to display in ls's STATE column for inst. It
+// distinguishes a MicroVM AWS has confirmed no longer exists (GONE, e.g. a
+// long-terminated instance whose record AWS has since purged) from any other
+// failure to reach AWS (UNKNOWN, e.g. network or credential errors), logging
+// the latter so the cause isn't silently swallowed.
 func refreshState(ctx context.Context, app *appContext, inst state.Instance) string {
 	out, err := app.svc.GetMicrovm(ctx, inst.MicrovmId)
 	if err != nil {
+		if mvm.IsNotFound(err) {
+			return "GONE"
+		}
+		slog.Warn("get microvm state failed", "name", inst.Name, "microvm_id", inst.MicrovmId, "error", err)
 		return "UNKNOWN"
 	}
 	return string(out.State)

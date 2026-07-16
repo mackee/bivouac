@@ -97,6 +97,32 @@ func TestLsInstances_UnknownStateOnError(t *testing.T) {
 	}
 }
 
+func TestLsInstances_GoneStateOnNotFound(t *testing.T) {
+	fake := &fakeMicrovmsAPI{getMicrovmErr: &types.ResourceNotFoundException{}}
+	app := newTestApp(t, fake)
+
+	if err := app.store.Put(state.Instance{
+		Name:      "dev",
+		MicrovmId: "mvm-1",
+		CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+
+	out := captureStdout(t, func() {
+		if err := lsInstances(context.Background(), app); err != nil {
+			t.Fatalf("lsInstances: %v", err)
+		}
+	})
+
+	if !strings.Contains(out, "GONE") {
+		t.Errorf("output should show GONE state when GetMicrovm returns ResourceNotFoundException, got:\n%s", out)
+	}
+	if strings.Contains(out, "UNKNOWN") {
+		t.Errorf("output should not show UNKNOWN for a not-found error, got:\n%s", out)
+	}
+}
+
 func TestLsImages(t *testing.T) {
 	name := "my-image"
 	latest := "3"
